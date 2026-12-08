@@ -1,5 +1,12 @@
 # Simulador de Interrupciones del Sistema Operativo
 
+## Ejecutar el simulador
+
+En Linux con GCC, Make y pthreads, ejecuta `make` y luego `./interrupt_simulator`. Pulsa Intro al arrancar. Para seguir una interrupción completa, registra una rutina en la opción 2 para IRQ 3, despáchala en la opción 1 y consulta la traza en la opción 4. La opción 0 cierra el programa y espera al hilo del temporizador.
+
+Ejecuta `make check` para comprobar la sintaxis y `make test` para probar el flujo del menú, registro, despacho, estadísticas y cierre al agotarse la entrada. La suite escribe `test_report.txt` en el directorio de trabajo. Si instalas Valgrind, incluye la comprobación de memoria. Esta revisión asistida por IA corrigió la lectura al cerrar la entrada y los guiones de prueba del simulador académico.
+
+
 ## Tabla de Contenidos
 1. [Introducción](#introducción)
 2. [Arquitectura del Sistema](#arquitectura-del-sistema)

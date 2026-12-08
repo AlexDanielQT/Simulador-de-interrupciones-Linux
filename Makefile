@@ -49,8 +49,6 @@ docs:
 # Limpiar archivos compilados
 clean:
 	rm -f $(OBJECTS) $(TARGET)
-	rm -rf docs/
-	rm -f *.log *.txt core
 	@echo "✓ Archivos limpiados"
 
 # Limpiar todo incluyendo archivos de backup
@@ -114,12 +112,7 @@ info:
 
 # Ejecutar tests automáticos
 test: $(TARGET)
-	@if [ -f "test_simulator.sh" ]; then \
-		chmod +x test_simulator.sh; \
-		./test_simulator.sh; \
-	else \
-		echo "Script de tests no encontrado"; \
-	fi
+	bash ./test_simulator.sh
 
 # Crear paquete tar.gz
 package: clean
@@ -142,7 +135,7 @@ format:
 # Benchmark del simulador
 benchmark: $(TARGET)
 	@echo "Ejecutando benchmark..."
-	@time ./$(TARGET) < /dev/null || true
+	@time ./$(TARGET) < /dev/null
 	@echo "✓ Benchmark completado"
 
 # Reglas que no generan archivos
