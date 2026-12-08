@@ -36,7 +36,7 @@ print_status() {
             echo -e "${YELLOW}[WARN]${NC} $message"
             ;;
     esac
-    ((TOTAL_TESTS++))
+    TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))
 }
 
 # Función para verificar si el simulador existe
@@ -103,21 +103,19 @@ test_memory_leaks() {
     if command -v valgrind > /dev/null 2>&1; then
         # Crear archivo de entrada automática para el simulador
         # 3 = mostrar estado IDT, 0 = salir
-        echo -e "3\n0\n" > test_input.txt
+        printf '\n3\n\n0\n' > "$temporales/test_input.txt"
         
         # Ejecutar valgrind con timeout más largo para permitir que el timer hilo termine
         timeout 15s valgrind --leak-check=full --show-leak-kinds=all \
             --error-exitcode=1 --suppressions=/dev/null \
-            ./interrupt_simulator < test_input.txt > valgrind_output.log 2>&1
+            ./interrupt_simulator < "$temporales/test_input.txt" > "$temporales/valgrind_output.log" 2>&1
         
         local exit_code=$?
         
-        if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
+        if [ $exit_code -eq 0 ]; then
             # Verificar si hay errores reportados por valgrind
-            if grep -q "ERROR SUMMARY: 0 errors" valgrind_output.log 2>/dev/null; then
+            if grep -q "ERROR SUMMARY: 0 errors" "$temporales/valgrind_output.log" 2>/dev/null; then
                 print_status "PASS" "Sin memory leaks detectados"
-            elif [ $exit_code -eq 124 ]; then
-                print_status "WARN" "Timeout en valgrind (posiblemente sin errores críticos)"
             else
                 print_status "FAIL" "Memory leaks o errores detectados"
             fi
@@ -126,7 +124,7 @@ test_memory_leaks() {
         fi
         
         # Limpiar archivos temporales
-        rm -f test_input.txt valgrind_output.log
+        rm -f "$temporales/test_input.txt" "$temporales/valgrind_output.log"
     else
         print_status "WARN" "Valgrind no disponible, saltando pruebas de memoria"
     fi
@@ -141,24 +139,28 @@ test_basic_functionality() {
     # 2 = registrar ISR personalizada (IRQ 2)
     # 3 = mostrar estado IDT
     # 0 = salir
-    cat > auto_test.txt << EOF
-1
-0
-2
+    cat > "$temporales/auto_test.txt" << EOF
+
 2
 3
+
+1
+3
+
+3
+
 0
 EOF
     
     # Ejecutar simulador con timeout
-    timeout 20s ./interrupt_simulator < auto_test.txt > test_output.log 2>&1
+    timeout 20s ./interrupt_simulator < "$temporales/auto_test.txt" > "$temporales/test_output.log" 2>&1
     local exit_code=$?
     
-    if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
+    if [ $exit_code -eq 0 ]; then
         # Verificar que la salida contenga elementos esperados del simulador real
-        if grep -q "IDT inicializada" test_output.log && \
-           grep -q "ISR registrada" test_output.log && \
-           grep -q "DESPACHANDO IRQ" test_output.log; then
+        if grep -q "ESTADO ACTUAL DE LA IDT" "$temporales/test_output.log" && \
+           grep -q "ISR registrada exitosamente para IRQ 3" "$temporales/test_output.log" && \
+           grep -q "Despachando IRQ 3" "$temporales/test_output.log"; then
             print_status "PASS" "Funcionalidad básica operativa"
         else
             print_status "FAIL" "Funcionalidad básica no operativa"
@@ -167,7 +169,19 @@ EOF
         print_status "FAIL" "Error en ejecución básica"
     fi
     
-    rm -f auto_test.txt test_output.log
+    rm -f "$temporales/auto_test.txt" "$temporales/test_output.log"
+}
+
+test_fin_de_entrada() {
+    local entrada
+    for entrada in '' $'\n1\n' $'\n2\n' $'\n6\n' $'\n8\n'; do
+        if ! printf '%s' "$entrada" | timeout 8 ./interrupt_simulator > "$temporales/eof.log" ||
+           ! grep -q "Simulador finalizado correctamente" "$temporales/eof.log"; then
+            print_status "FAIL" "El simulador debe cerrar sus recursos al agotarse la entrada"
+            return 1
+        fi
+    done
+    print_status "PASS" "Cierre por fin de entrada en menú, IRQ y configuración"
 }
 
 # Función para pruebas de concurrencia
@@ -177,17 +191,19 @@ test_concurrency() {
     # Crear script que pruebe múltiples interrupciones
     # 5 = generar múltiples interrupciones de prueba
     # 0 = salir
-    cat > concurrency_test.txt << EOF
+    cat > "$temporales/concurrency_test.txt" << EOF
+
 5
+
 0
 EOF
     
-    timeout 15s ./interrupt_simulator < concurrency_test.txt > concurrency_output.log 2>&1
+    timeout 15s ./interrupt_simulator < "$temporales/concurrency_test.txt" > "$temporales/concurrency_output.log" 2>&1
     local exit_code=$?
     
-    if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
-        if grep -q "DESPACHANDO IRQ" concurrency_output.log && \
-           grep -q "FINALIZANDO IRQ" concurrency_output.log; then
+    if [ $exit_code -eq 0 ]; then
+        if grep -q "Evento 3/" "$temporales/concurrency_output.log" && \
+           grep -q "Estado de IDT restaurado" "$temporales/concurrency_output.log"; then
             print_status "PASS" "Manejo de concurrencia operativo"
         else
             print_status "FAIL" "Problemas en manejo de concurrencia"
@@ -196,7 +212,7 @@ EOF
         print_status "FAIL" "Error en pruebas de concurrencia"
     fi
     
-    rm -f concurrency_test.txt concurrency_output.log
+    rm -f "$temporales/concurrency_test.txt" "$temporales/concurrency_output.log"
 }
 
 # Función para verificar sintaxis del código
@@ -218,23 +234,26 @@ test_stress() {
     # 1 = generar interrupciones manuales varias veces
     # 5 = suite de pruebas
     # 0 = salir
-    cat > stress_test.txt << EOF
+    cat > "$temporales/stress_test.txt" << EOF
+
 1
 1
+
 1
-2
+1
+
 5
-2
+
 0
 EOF
     
-    timeout 25s ./interrupt_simulator < stress_test.txt > stress_output.log 2>&1
+    timeout 25s ./interrupt_simulator < "$temporales/stress_test.txt" > "$temporales/stress_output.log" 2>&1
     local exit_code=$?
     
-    if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
+    if [ $exit_code -eq 0 ]; then
         # Verificar que el sistema no se colgó y procesó interrupciones
-        if grep -q "DESPACHANDO IRQ" stress_output.log || \
-           grep -q "suite de pruebas" stress_output.log; then
+        if grep -q "Despachando IRQ 1" "$temporales/stress_output.log" && \
+           grep -q "SUITE DE PRUEBAS COMPLETADA CON ÉXITO" "$temporales/stress_output.log"; then
             print_status "PASS" "Pruebas de stress superadas"
         else
             print_status "FAIL" "Fallo en pruebas de stress"
@@ -243,7 +262,7 @@ EOF
         print_status "FAIL" "Error en pruebas de stress"
     fi
     
-    rm -f stress_test.txt stress_output.log
+    rm -f "$temporales/stress_test.txt" "$temporales/stress_output.log"
 }
 
 # Función para verificar archivos del proyecto
@@ -274,21 +293,22 @@ test_statistics() {
     print_status "INFO" "Probando sistema de estadísticas..."
     
     # Crear script que use varias funciones y luego muestre estadísticas
-    cat > stats_test.txt << EOF
+    cat > "$temporales/stats_test.txt" << EOF
+
 1
-0
 1
-1
+
 7
+
 0
 EOF
     
-    timeout 15s ./interrupt_simulator < stats_test.txt > stats_output.log 2>&1
+    timeout 15s ./interrupt_simulator < "$temporales/stats_test.txt" > "$temporales/stats_output.log" 2>&1
     local exit_code=$?
     
-    if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
-        if grep -q "ESTADÍSTICAS DEL SISTEMA" stats_output.log && \
-           grep -q "Total de interrupciones" stats_output.log; then
+    if [ $exit_code -eq 0 ]; then
+        if grep -q "ESTADÍSTICAS DEL KERNEL" "$temporales/stats_output.log" && \
+           grep -Eq "Interrupciones de teclado: +[1-9]" "$temporales/stats_output.log"; then
             print_status "PASS" "Sistema de estadísticas operativo"
         else
             print_status "FAIL" "Sistema de estadísticas no operativo"
@@ -297,7 +317,7 @@ EOF
         print_status "FAIL" "Error en pruebas de estadísticas"
     fi
     
-    rm -f stats_test.txt stats_output.log
+    rm -f "$temporales/stats_test.txt" "$temporales/stats_output.log"
 }
 
 # Función para probar sistema de trazas
@@ -305,19 +325,22 @@ test_trace_system() {
     print_status "INFO" "Probando sistema de trazas..."
     
     # Crear script que genere actividad y luego muestre la traza
-    cat > trace_test.txt << EOF
+    cat > "$temporales/trace_test.txt" << EOF
+
 1
-0
+1
+
 4
+
 0
 EOF
     
-    timeout 10s ./interrupt_simulator < trace_test.txt > trace_output.log 2>&1
+    timeout 10s ./interrupt_simulator < "$temporales/trace_test.txt" > "$temporales/trace_output.log" 2>&1
     local exit_code=$?
     
-    if [ $exit_code -eq 0 ] || [ $exit_code -eq 124 ]; then
-        if grep -q "TRAZA RECIENTE" trace_output.log && \
-           grep -q "IDT inicializada" trace_output.log; then
+    if [ $exit_code -eq 0 ]; then
+        if grep -q "TRAZA RECIENTE" "$temporales/trace_output.log" && \
+           grep -q "\[IRQ1\]" "$temporales/trace_output.log"; then
             print_status "PASS" "Sistema de trazas operativo"
         else
             print_status "FAIL" "Sistema de trazas no operativo"
@@ -326,7 +349,7 @@ EOF
         print_status "FAIL" "Error en pruebas de trazas"
     fi
     
-    rm -f trace_test.txt trace_output.log
+    rm -f "$temporales/trace_test.txt" "$temporales/trace_output.log"
 }
 
 # Función para generar reporte de pruebas
@@ -356,20 +379,11 @@ EOF
 
     if [ $TESTS_FAILED -eq 0 ]; then
         echo "✓ TODAS LAS PRUEBAS PASARON" >> "$report_file"
-        print_status "PASS" "Reporte generado: $report_file"
+        print_status "INFO" "Reporte generado: $report_file"
     else
         echo "✗ ALGUNAS PRUEBAS FALLARON" >> "$report_file"
         print_status "WARN" "Reporte generado con fallos: $report_file"
     fi
-}
-
-# Función para limpiar archivos temporales
-cleanup() {
-    print_status "INFO" "Limpiando archivos temporales..."
-    rm -f test_input.txt test_output.log auto_test.txt concurrency_test.txt
-    rm -f concurrency_output.log stress_test.txt stress_output.log
-    rm -f valgrind_output.log stats_test.txt stats_output.log
-    rm -f trace_test.txt trace_output.log
 }
 
 # Función para mostrar ayuda
@@ -437,7 +451,6 @@ main() {
                 shift
                 ;;
             --clean)
-                cleanup
                 make clean > /dev/null 2>&1
                 print_status "INFO" "Archivos limpiados"
                 exit 0
@@ -461,6 +474,7 @@ main() {
             compile_project
             test_code_syntax
             test_basic_functionality
+            test_fin_de_entrada
             ;;
         "memory")
             check_dependencies
@@ -488,6 +502,7 @@ main() {
             compile_project
             test_code_syntax
             test_basic_functionality
+            test_fin_de_entrada
             test_concurrency
             test_trace_system
             test_statistics
@@ -508,12 +523,10 @@ main() {
     if [ $TESTS_FAILED -eq 0 ]; then
         echo -e "\n${GREEN}✓ TODAS LAS PRUEBAS PASARON${NC}"
         generate_report
-        cleanup
         exit 0
     else
         echo -e "\n${RED}✗ ALGUNAS PRUEBAS FALLARON${NC}"
         generate_report
-        cleanup
         exit 1
     fi
 }
@@ -525,4 +538,6 @@ if [ ! -f "Makefile" ] && [ ! -f "interrupt_simulator.c" ]; then
 fi
 
 # Ejecutar función principal con todos los argumentos
+temporales=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$temporales"' EXIT
 main "$@"

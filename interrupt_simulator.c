@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "interrupt_simulator.h"
+#include <errno.h>
 
 // Tabla de Descriptores de Interrupción (IDT)
 irq_descriptor_t idt[MAX_INTERRUPTS];
@@ -575,7 +576,6 @@ void show_last_trace() {
     pthread_mutex_lock(&trace_mutex);
     
     int found = 0;
-    int entries_checked = 0;
     
     // Calcular el número real de entradas en el buffer circular
     int total_entries = 0;
@@ -589,7 +589,6 @@ void show_last_trace() {
     // Buscar hacia atrás desde la entrada más reciente
     for (int i = 0; i < MAX_TRACE_LINES && !found; i++) {
         int idx = (start_search - 1 - i + MAX_TRACE_LINES) % MAX_TRACE_LINES;
-        entries_checked++;
         
         // Solo procesar entradas que tienen contenido válido
         if (strlen(trace_log[idx].event) > 0) {
@@ -868,6 +867,7 @@ void logging_submenu() {
         fflush(stdout);
         
         option = get_valid_input(0, 5);
+        if (option == EOF) return;
         
         switch (option) {
             case 1:
@@ -932,7 +932,7 @@ void clear_input_buffer() {
 
 // Función para obtener entrada numérica válida
 int get_valid_input(int min, int max) {
-    int input;
+    long input;
     char buffer[256];
     char *endptr;
     
@@ -940,8 +940,7 @@ int get_valid_input(int min, int max) {
         memset(buffer, 0, sizeof(buffer));
         
         if (fgets(buffer, sizeof(buffer), stdin) == NULL) {
-            printf("Error leyendo entrada. Intente de nuevo: ");
-            continue;
+            return EOF;
         }
         
         size_t len = strlen(buffer);
@@ -959,14 +958,15 @@ int get_valid_input(int min, int max) {
             continue;
         }
         
-        input = (int)strtol(trimmed, &endptr, 10);
+        errno = 0;
+        input = strtol(trimmed, &endptr, 10);
         
         if (*endptr != '\0') {
             printf("Entrada inválida. Ingrese un número entre %d y %d: ", min, max);
             continue;
         }
         
-        if (input >= min && input <= max) {
+        if (!errno && input >= min && input <= max) {
             return input;
         }
         
@@ -1243,6 +1243,7 @@ int main() {
             printf("Ingrese el número de IRQ (0-%d): ", MAX_INTERRUPTS - 1);
             fflush(stdout);
             irq_num = get_valid_input(0, MAX_INTERRUPTS - 1);
+            if (irq_num == EOF) break;
             printf("Despachando IRQ %d...\n", irq_num);
             dispatch_interrupt(irq_num);
             
@@ -1255,6 +1256,7 @@ int main() {
             printf("Ingrese el número de IRQ para registrar ISR personalizada (2-%d): ", MAX_INTERRUPTS - 1);
             fflush(stdout);
             irq_num = get_valid_input(2, MAX_INTERRUPTS - 1);
+            if (irq_num == EOF) break;
             char desc[MAX_DESCRIPTION_LEN];
             snprintf(desc, sizeof(desc), "ISR Personalizada %d", irq_num);
             printf("Registrando ISR para IRQ %d...\n", irq_num);
@@ -1296,6 +1298,7 @@ int main() {
             printf("Ingrese el número de IRQ a desregistrar (0-%d): ", MAX_INTERRUPTS - 1);
             fflush(stdout);
             irq_num = get_valid_input(0, MAX_INTERRUPTS - 1);
+            if (irq_num == EOF) break;
             printf("Desregistrando ISR para IRQ %d...\n", irq_num);
             
             if (unregister_isr(irq_num) == SUCCESS) {
@@ -1327,6 +1330,7 @@ int main() {
             wait_for_enter();
             break;
             
+        case EOF:
         case 0:
             printf("Finalizando simulador...\n");
             system_running = 0;
